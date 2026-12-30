@@ -1,7 +1,7 @@
-import { describe, expect, it } from '@effect/vitest'
+import { expect, layer } from '@effect/vitest'
 import { UnkernelError, UnkernelHost, ValidationError, withEnvironment } from '@totto2727/caseyard'
 import type { HostExecParams, HostExecResult, UnkernelHostService } from '@totto2727/caseyard'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Path } from 'effect'
 
 const textEncoder = new TextEncoder()
 
@@ -57,7 +57,7 @@ const makeTarHost =
     return Effect.succeed({ exitCode: 1, signal: undefined, stderr: new Uint8Array(), stdout: new Uint8Array() })
   }
 
-describe('tar single-file codec and guest file operations', () => {
+layer(Path.layer)('tar single-file codec and guest file operations', (it) => {
   it.effect('roundtrips arbitrary binary bytes and long filenames (>100 bytes) via PAX header', () =>
     Effect.gen(function* () {
       const stored = new Map<string, Uint8Array>()

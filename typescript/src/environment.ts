@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Option, Predicate, String } from 'effect'
+import { Array, Context, Effect, Path, Predicate, String } from 'effect'
 import type { Scope } from 'effect'
 
 import { makeDriverState, stageAndInstallDriver } from './driver.ts'
@@ -77,39 +77,20 @@ export interface GuestBackend {
 const regularFileMode = 0o644
 const driverFileMode = 0o755
 
-export const posixDirname = (input: string): string => {
-  const trimmed = input.replace(/\/+$/u, '')
-  if (String.isEmpty(trimmed)) {
-    return input.startsWith('/') ? '/' : '.'
-  }
-  return Option.match(String.lastIndexOf('/')(trimmed), {
-    onNone: () => '.',
-    onSome: (slash) => (slash === 0 ? '/' : trimmed.slice(0, slash)),
-  })
-}
-
-export const posixBasename = (input: string): string => {
-  const trimmed = input.replace(/\/+$/u, '')
-  if (String.isEmpty(trimmed)) {
-    return ''
-  }
-  return Option.match(String.lastIndexOf('/')(trimmed), {
-    onNone: () => trimmed,
-    onSome: (slash) => trimmed.slice(slash + 1),
-  })
-}
-
 export const validatePath = (path: string): Effect.Effect<string, ValidationError> =>
   decodeNonEmptyNulFreeString(path, 'Path must be a nonempty NUL-free string')
 
-export const parseFileLocation = (path: string): Effect.Effect<{ directory: string; name: string }, ValidationError> =>
+export const parseFileLocation = (
+  pathService: Path.Path,
+  path: string,
+): Effect.Effect<{ directory: string; name: string }, ValidationError> =>
   Effect.gen(function* () {
     const valid = yield* validatePath(path)
-    const name = posixBasename(valid)
+    const name = pathService.basename(valid)
     if (!name || name === '.' || name === '..' || valid.endsWith('/')) {
       return yield* new ValidationError({ message: 'Expected a file path' })
     }
-    return { directory: posixDirname(valid), name }
+    return { directory: pathService.dirname(valid), name }
   })
 
 export const prepareCommand = (command: Command): Effect.Effect<PreparedCommand, ValidationError> =>
@@ -135,8 +116,9 @@ export const prepareCommand = (command: Command): Effect.Effect<PreparedCommand,
     }
   })
 
-export const makeGuestEnvironment = (backend: GuestBackend): Effect.Effect<EnvironmentService> =>
+export const makeGuestEnvironment = (backend: GuestBackend): Effect.Effect<EnvironmentService, never, Path.Path> =>
   Effect.gen(function* () {
+    const pathService = yield* Path.Path
     const driverState = yield* makeDriverState()
 
     const probe = (
@@ -157,13 +139,14 @@ export const makeGuestEnvironment = (backend: GuestBackend): Effect.Effect<Envir
     ): Effect.Effect<void, UnkernelError | ExecutionError | ValidationError> =>
       Effect.gen(function* () {
         yield* validatePath(filePath)
-        const exists = yield* probe('-d', posixDirname(filePath))
+        const exists = yield* probe('-d', pathService.dirname(filePath))
         if (!exists) {
           yield* new UnkernelError({ message: `Parent directory does not exist: ${filePath}` })
         }
       })
 
     const driverHost: DriverHost = {
+      path: pathService,
       run: backend.execute,
       runCleanup: backend.executeCleanup,
       state: driverState,

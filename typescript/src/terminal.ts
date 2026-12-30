@@ -1,24 +1,24 @@
 import { Effect, Predicate, Ref, Schema } from 'effect'
 import type { Scope } from 'effect'
 
-import { decodeDriverBytes, decodeDriverRecord, invokeDriver } from './driver.ts'
+import { invokeDriver } from './driver.ts'
 import type { DriverCommand, DriverHost, DriverInvocation } from './driver.ts'
 import type { DriverError } from './errors/driver-error.ts'
 import type { DriverInstallationError } from './errors/driver-installation-error.ts'
 import type { DriverJsonError } from './errors/driver-json-error.ts'
-import type { DriverProtocolError } from './errors/driver-protocol-error.ts'
+import { DriverProtocolError } from './errors/driver-protocol-error.ts'
 import type { ExecutionError } from './errors/execution-error.ts'
 import { TerminalError } from './errors/terminal-error.ts'
+import { TerminalStatusSchema, TermiosSchema } from './errors/terminal-types.ts'
 import type { TerminalObservation, TerminalStatus, TermiosEntry } from './errors/terminal-types.ts'
 import { ValidationError } from './errors/validation-error.ts'
 import {
+  ByteArraySchema,
   TerminalSocketPathSchema,
   decodeTerminalChannel,
   decodeTerminalDimension,
   decodeTerminalSignal,
   decodeTerminalTimeout,
-  isTerminalStatus,
-  isTermios,
   validateNonEmptyUint8Array,
   validateUint8Array,
 } from './schema.ts'
@@ -64,20 +64,32 @@ export interface TerminalSession {
   wait: (timeout?: number) => Effect.Effect<TerminalObservation, TerminalOperationError>
 }
 
-const isTerminalSocketPath = Schema.is(TerminalSocketPathSchema)
+const isStartedTerminal = Schema.is(Schema.Struct({ path: TerminalSocketPathSchema }))
+const isRawTerminalOutput = Schema.is(
+  Schema.Struct({
+    stdout: ByteArraySchema,
+    terminal: ByteArraySchema,
+  }),
+)
+const isRawTerminalObservation = Schema.is(
+  Schema.Struct({
+    currentTermios: TermiosSchema,
+    initialTermios: TermiosSchema,
+    status: TerminalStatusSchema,
+    stdout: ByteArraySchema,
+    terminal: ByteArraySchema,
+    termiosRestored: Schema.Boolean,
+    unreadInput: ByteArraySchema,
+  }),
+)
 
 const freezeTermiosItem = (item: TermiosEntry): TermiosEntry =>
   Predicate.isNumber(item) ? item : Object.freeze([...item])
 
-const decodeTermios = (value: unknown): Effect.Effect<TerminalObservation['initialTermios'], TerminalError> =>
-  isTermios(value)
-    ? Effect.succeed(Object.freeze(value.map((item) => freezeTermiosItem(item))))
-    : Effect.fail(new TerminalError({ message: 'Invalid terminal settings' }))
+const freezeTermios = (value: TerminalObservation['initialTermios']): TerminalObservation['initialTermios'] =>
+  Object.freeze(value.map((item) => freezeTermiosItem(item)))
 
-const decodeTerminalStatus = (status: Record<string, unknown>): Effect.Effect<TerminalStatus, TerminalError> => {
-  if (!isTerminalStatus(status)) {
-    return Effect.fail(new TerminalError({ message: 'Invalid terminal process status' }))
-  }
+const validateTerminalStatus = (status: TerminalStatus): Effect.Effect<TerminalStatus, TerminalError> => {
   if (status.kind === 'running' && ('code' in status || 'signal' in status)) {
     return Effect.fail(new TerminalError({ message: 'Invalid terminal process status' }))
   }
@@ -92,27 +104,18 @@ const decodeTerminalStatus = (status: Record<string, unknown>): Effect.Effect<Te
 
 const decodeObservation = (value: unknown): Effect.Effect<TerminalObservation, DriverProtocolError | TerminalError> =>
   Effect.gen(function* () {
-    const data = yield* decodeDriverRecord(value)
-    const statusRecord = yield* decodeDriverRecord(data['status'])
-    const status = yield* decodeTerminalStatus(statusRecord)
-    if (!Predicate.isBoolean(data['termiosRestored'])) {
-      return yield* new TerminalError({ message: 'Invalid terminal restoration flag' })
+    if (!isRawTerminalObservation(value)) {
+      return yield* new TerminalError({ message: 'Invalid terminal observation' })
     }
-    const [currentTermios, initialTermios, stdout, terminal, unreadInput] = yield* Effect.all([
-      decodeTermios(data['currentTermios']),
-      decodeTermios(data['initialTermios']),
-      decodeDriverBytes(data['stdout']),
-      decodeDriverBytes(data['terminal']),
-      decodeDriverBytes(data['unreadInput']),
-    ])
+    const status = yield* validateTerminalStatus(value.status)
     return Object.freeze({
-      currentTermios,
-      initialTermios,
+      currentTermios: freezeTermios(value.currentTermios),
+      initialTermios: freezeTermios(value.initialTermios),
       status: Object.freeze(status),
-      stdout,
-      terminal,
-      termiosRestored: data['termiosRestored'],
-      unreadInput,
+      stdout: Uint8Array.from(value.stdout),
+      terminal: Uint8Array.from(value.terminal),
+      termiosRestored: value.termiosRestored,
+      unreadInput: Uint8Array.from(value.unreadInput),
     })
   })
 
@@ -121,9 +124,11 @@ const decodeDriverErrorObservation = (failure: DriverError): Effect.Effect<Termi
     if (Predicate.isNullish(failure.observation)) {
       return new TerminalError({ message: failure.message })
     }
-    const raw = yield* decodeDriverRecord(failure.observation)
-    if ('status' in raw) {
-      const captured = yield* decodeObservation(raw).pipe(
+    if (!Predicate.isObject(failure.observation)) {
+      return yield* new DriverProtocolError({ message: 'Invalid driver response' })
+    }
+    if ('status' in failure.observation) {
+      const captured = yield* decodeObservation(failure.observation).pipe(
         Effect.catchTag('TerminalError', () => Effect.succeed(undefined)),
       )
       return new TerminalError({
@@ -131,8 +136,16 @@ const decodeDriverErrorObservation = (failure: DriverError): Effect.Effect<Termi
         ...(Predicate.isNullish(captured) ? undefined : { observation: captured }),
       })
     }
-    const [stdout, terminal] = yield* Effect.all([decodeDriverBytes(raw['stdout']), decodeDriverBytes(raw['terminal'])])
-    return new TerminalError({ message: failure.message, observation: { stdout, terminal } })
+    if (!isRawTerminalOutput(failure.observation)) {
+      return yield* new DriverProtocolError({ message: 'Invalid driver byte array' })
+    }
+    return new TerminalError({
+      message: failure.message,
+      observation: {
+        stdout: Uint8Array.from(failure.observation.stdout),
+        terminal: Uint8Array.from(failure.observation.terminal),
+      },
+    })
   })
 
 const invokeTerminalDriver = (
@@ -220,12 +233,10 @@ export const openTerminalSession = (
     const path = yield* Effect.acquireRelease(
       Effect.gen(function* () {
         const started = yield* invokeTerminalDriver(host, 'start', { command, request: requestPayload })
-        const startedRecord = yield* decodeDriverRecord(started)
-        const { path: socketPath } = startedRecord
-        if (!Predicate.isString(socketPath) || !isTerminalSocketPath(socketPath)) {
+        if (!isStartedTerminal(started)) {
           return yield* new TerminalError({ message: 'Invalid terminal session path' })
         }
-        return socketPath
+        return started.path
       }),
       (socketPath) => Ref.set(closedRef, true).pipe(Effect.andThen(closeTerminal(host, socketPath))),
     )

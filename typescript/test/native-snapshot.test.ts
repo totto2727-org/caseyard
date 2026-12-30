@@ -1,11 +1,11 @@
-import { describe, expect, it } from '@effect/vitest'
+import { expect, layer } from '@effect/vitest'
 import { DriverProtocolError, ValidationError, makeGuestEnvironment } from '@totto2727/caseyard'
 import type { Command, EnvironmentService, GuestBackend, Result } from '@totto2727/caseyard'
-import { Effect } from 'effect'
+import { Effect, Path } from 'effect'
 
 const empty: Result = { exitCode: 0, stderr: '', stdout: '' }
 
-const makeSnapshotEnv = (snapshotReply: string): Effect.Effect<EnvironmentService, unknown> =>
+const makeSnapshotEnv = (snapshotReply: string): Effect.Effect<EnvironmentService, unknown, Path.Path> =>
   Effect.gen(function* () {
     const backend: GuestBackend = {
       execute: (command: Command) =>
@@ -21,7 +21,7 @@ const makeSnapshotEnv = (snapshotReply: string): Effect.Effect<EnvironmentServic
     return env
   })
 
-describe('filesystem snapshots', () => {
+layer(Path.layer)('filesystem snapshots', (it) => {
   it.effect('sorts and deduplicates paths, decodes all 4 file states, and detaches byte copies', () =>
     Effect.gen(function* () {
       const reply = JSON.stringify({

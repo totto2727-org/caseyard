@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest'
+import { expect, layer } from '@effect/vitest'
 import {
   DriverInstallationError,
   DriverJsonError,
@@ -8,7 +8,7 @@ import {
   makeGuestEnvironment,
 } from '@totto2727/caseyard'
 import type { Command, GuestBackend, Result } from '@totto2727/caseyard'
-import { Effect } from 'effect'
+import { Effect, Path } from 'effect'
 
 const empty: Result = { exitCode: 0, stderr: '', stdout: '' }
 
@@ -25,7 +25,7 @@ const makeMockBackend = (
     }),
 })
 
-describe('guest driver installation and protocol', () => {
+layer(Path.layer)('guest driver installation and protocol', (it) => {
   it.effect('stages driver executable with mode 0755 and rejects empty or duplicate installs', () =>
     Effect.gen(function* () {
       const written: { bytes: Uint8Array; mode: number; path: string }[] = []

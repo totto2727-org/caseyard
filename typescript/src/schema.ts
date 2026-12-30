@@ -1,6 +1,5 @@
-import { Effect, Predicate, Schema } from 'effect'
+import { Effect, Option, Predicate, Schema, String } from 'effect'
 
-import { TerminalStatusSchema, TermiosSchema } from './errors/terminal-types.ts'
 import { ValidationError } from './errors/validation-error.ts'
 
 const maxByteValue = 255
@@ -59,9 +58,7 @@ const decodeTerminalTimeoutRaw = Schema.decodeEffect(TerminalTimeoutSeconds)
 const decodeTerminalChannelRaw = Schema.decodeEffect(TerminalChannelSchema)
 const decodeTerminalSignalRaw = Schema.decodeEffect(TerminalSignalSchema)
 
-export const isByteArray = Schema.is(ByteArraySchema)
-export const isTermios = Schema.is(TermiosSchema)
-export const isTerminalStatus = Schema.is(TerminalStatusSchema)
+export const isUint8Array = Schema.is(Schema.Uint8Array)
 export const decodeJsonUnknown = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
 export const decodePreparedUnkernelImageJson = Schema.decodeEffect(Schema.fromJsonString(PreparedUnkernelImageSchema))
 
@@ -99,7 +96,7 @@ export const decodeTerminalChannel = (
   input: unknown,
   message: string,
 ): Effect.Effect<Schema.Schema.Type<typeof TerminalChannelSchema>, ValidationError> =>
-  input === 'stdout' || input === 'terminal'
+  Schema.is(TerminalChannelSchema)(input)
     ? decodeTerminalChannelRaw(input).pipe(toValidation(message))
     : Effect.fail(new ValidationError({ message }))
 
@@ -114,20 +111,21 @@ export const decodeTerminalSignal = (
 export const parseEnvironmentEntry = (entry: string): Effect.Effect<[string, string], ValidationError> =>
   Effect.gen(function* () {
     yield* decodeNulFreeString(entry, 'Environment entry must be a NUL-free string')
-    const separator = entry.indexOf('=')
-    if (separator <= 0) {
-      return yield* new ValidationError({ message: 'Environment entries must use NAME=value' })
-    }
-    return [entry.slice(0, separator), entry.slice(separator + 1)]
+    return yield* String.indexOf('=')(entry).pipe(
+      Option.filter((separator) => separator > 0),
+      Option.match({
+        onNone: () => Effect.fail(new ValidationError({ message: 'Environment entries must use NAME=value' })),
+        onSome: (separator) =>
+          Effect.succeed<[string, string]>([entry.slice(0, separator), entry.slice(separator + 1)]),
+      }),
+    )
   })
 
 export const validateUint8Array = (value: unknown, message: string): Effect.Effect<Uint8Array, ValidationError> =>
-  value instanceof Uint8Array ? Effect.succeed(value) : Effect.fail(new ValidationError({ message }))
+  isUint8Array(value) ? Effect.succeed(value) : Effect.fail(new ValidationError({ message }))
 
 export const validateNonEmptyUint8Array = (
   value: unknown,
   message: string,
 ): Effect.Effect<Uint8Array, ValidationError> =>
-  value instanceof Uint8Array && value.byteLength > 0
-    ? Effect.succeed(value)
-    : Effect.fail(new ValidationError({ message }))
+  isUint8Array(value) && value.byteLength > 0 ? Effect.succeed(value) : Effect.fail(new ValidationError({ message }))
