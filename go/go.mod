@@ -1,4 +1,4 @@
-module github.com/totto2727-org/e2e/go
+module github.com/totto2727-org/caseyard/go
 
 go 1.25.0
 

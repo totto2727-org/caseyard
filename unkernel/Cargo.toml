@@ -6,7 +6,7 @@ rust-version = "1.95"
 description = "NixOS EROFS + unkernel-rs RAM-snapshot backend and host daemon for Caseyard"
 license = "MIT"
 publish = false
-repository = "https://github.com/totto2727-org/e2e"
+repository = "https://github.com/totto2727-org/caseyard"
 
 [[bin]]
 name = "caseyard-host-driver-unkernel"

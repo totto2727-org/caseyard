@@ -18,7 +18,7 @@ package cli_test
 import (
 	"testing"
 
-	"github.com/totto2727-org/e2e/go/cli"
+	"github.com/totto2727-org/caseyard/go/cli"
 )
 
 func TestUser(t *testing.T) {
