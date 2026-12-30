@@ -8,7 +8,7 @@ license = "MIT"
 license-file = "../LICENSE"
 publish = ["crates-io"]
 readme = "README.md"
-repository = "https://github.com/totto2727-org/e2e"
+repository = "https://github.com/totto2727-org/caseyard"
 
 [lints.rust]
 unsafe_code = "forbid"

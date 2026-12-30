@@ -43,7 +43,7 @@ Per-package selection (standalone E2E runs require Nix, `caseyard-host-driver-un
 
 ### Go
 
-Module `github.com/totto2727-org/e2e/go`; run with `-race`, wrap errors with `%w`, and use `just ci` / `just e2e` in `go/`.
+Module `github.com/totto2727-org/caseyard/go`; run with `-race`, wrap errors with `%w`, and use `just ci` / `just e2e` in `go/`.
 
 ### Haskell
 
