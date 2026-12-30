@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest'
+import { expect, layer } from '@effect/vitest'
 import {
   ExecutionError,
   UnkernelError,
@@ -8,7 +8,7 @@ import {
   withEnvironment,
 } from '@totto2727/caseyard'
 import type { HostExecParams, HostExecResult, UnkernelHostService } from '@totto2727/caseyard'
-import { Effect, Exit, Fiber, Layer, Predicate } from 'effect'
+import { Effect, Exit, Fiber, Layer, Path, Predicate } from 'effect'
 
 const textEncoder = new TextEncoder()
 
@@ -36,7 +36,7 @@ const makeMockHostLayer = (
   return Layer.succeed(UnkernelHost, service)
 }
 
-describe('command execution contract', () => {
+layer(Path.layer)('command execution contract', (it) => {
   it.effect('preserves argv boundaries, empty arguments, workingDir, and last-entry-wins env', () =>
     Effect.gen(function* () {
       const seen: HostExecParams[] = []
@@ -101,7 +101,7 @@ describe('command execution contract', () => {
   )
 })
 
-describe('command signals and interruption', () => {
+layer(Path.layer)('command signals and interruption', (it) => {
   it.effect('preserves partial stdout and stderr in ExecutionError on guest signal termination', () =>
     Effect.gen(function* () {
       const hostLayer = makeMockHostLayer(() =>

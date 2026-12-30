@@ -1,7 +1,7 @@
-import { describe, expect, it } from '@effect/vitest'
+import { expect, layer } from '@effect/vitest'
 import { TerminalError, ValidationError, makeGuestEnvironment, makeTerminal, withTerminal } from '@totto2727/caseyard'
 import type { Command, EnvironmentService, GuestBackend, Result, TerminalSession } from '@totto2727/caseyard'
-import { Effect, Option, Predicate, Schema } from 'effect'
+import { Effect, Option, Path, Predicate, Schema } from 'effect'
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
 
@@ -59,7 +59,7 @@ const makeTerminalExecutor =
 const makeTerminalEnv = (
   requests: Command[],
   onRequest?: (payload: Record<string, unknown>) => Result,
-): Effect.Effect<EnvironmentService, unknown> =>
+): Effect.Effect<EnvironmentService, unknown, Path.Path> =>
   Effect.gen(function* () {
     const execute = makeTerminalExecutor(requests, onRequest)
     const backend: GuestBackend = {
@@ -73,7 +73,7 @@ const makeTerminalEnv = (
     return env
   })
 
-describe('terminal sessions', () => {
+layer(Path.layer)('terminal sessions', (it) => {
   it.effect(
     'validates options, performs session operations, closes on scope exit, and invalidates escaped handles',
     () =>

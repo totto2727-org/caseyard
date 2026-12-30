@@ -1,5 +1,5 @@
 import type { NodeServices } from '@effect/platform-node'
-import { Effect, Layer, Predicate } from 'effect'
+import { Effect, Layer, Path, Predicate } from 'effect'
 import type { Duration, Scope } from 'effect'
 
 import { Environment, makeGuestEnvironment, parseFileLocation, prepareCommand } from './environment.ts'
@@ -27,7 +27,7 @@ const cleanupTimeout = '30 seconds'
 const cleanupTimeoutMs = 30_000
 const textDecoder = new TextDecoder()
 
-const makeVmBackend = (session: HostVmSession): GuestBackend => {
+const makeVmBackend = (session: HostVmSession, pathService: Path.Path): GuestBackend => {
   const executeWithTimeout = (
     command: Command,
     timeout: Duration.Input,
@@ -63,7 +63,7 @@ const makeVmBackend = (session: HostVmSession): GuestBackend => {
     executeCleanup: (command) => executeWithTimeout(command, cleanupTimeout, cleanupTimeoutMs),
     readRaw: (filePath) =>
       Effect.gen(function* () {
-        const { directory, name } = yield* parseFileLocation(filePath)
+        const { directory, name } = yield* parseFileLocation(pathService, filePath)
         const result = yield* session
           .exec({
             args: ['tar', '-c', '--no-recursion', '-f', '-', '-C', directory, '--', name],
@@ -84,7 +84,7 @@ const makeVmBackend = (session: HostVmSession): GuestBackend => {
       }),
     writeRaw: (filePath, bytes, mode) =>
       Effect.gen(function* () {
-        const { directory, name } = yield* parseFileLocation(filePath)
+        const { directory, name } = yield* parseFileLocation(pathService, filePath)
         const archive = encodeSingleFileTar(name, bytes, mode)
         const result = yield* session
           .exec({
@@ -122,22 +122,23 @@ export const closeHosts: Effect.Effect<void, never, UnkernelHost> = Effect.gen(f
 
 export const makeEnvironment = (
   options?: UnkernelOptions,
-): Effect.Effect<EnvironmentService, UnkernelError | ValidationError, Scope.Scope | UnkernelHost> =>
+): Effect.Effect<EnvironmentService, UnkernelError | ValidationError, Path.Path | Scope.Scope | UnkernelHost> =>
   Effect.gen(function* () {
     const host = yield* UnkernelHost
+    const pathService = yield* Path.Path
     const session = yield* host.open(options)
-    return yield* makeGuestEnvironment(makeVmBackend(session))
+    return yield* makeGuestEnvironment(makeVmBackend(session, pathService))
   })
 
 export const withEnvironment = <A, E, R>(
   action: (environment: EnvironmentService) => Effect.Effect<A, E, R>,
   options?: UnkernelOptions,
-): Effect.Effect<A, E | UnkernelError | ValidationError, Exclude<R, Scope.Scope> | UnkernelHost> =>
+): Effect.Effect<A, E | UnkernelError | ValidationError, Exclude<R, Scope.Scope> | Path.Path | UnkernelHost> =>
   Effect.scoped(makeEnvironment(options).pipe(Effect.flatMap(action)))
 
 export const environmentLayer = (
   options?: UnkernelOptions,
-): Layer.Layer<Environment, UnkernelError | ValidationError, UnkernelHost> =>
+): Layer.Layer<Environment, UnkernelError | ValidationError, Path.Path | UnkernelHost> =>
   Layer.effect(Environment, makeEnvironment(options))
 
 export const environmentLayerLive = (

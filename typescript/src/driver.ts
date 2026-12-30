@@ -1,4 +1,5 @@
 import { Effect, Option, Predicate, Ref, Schema } from 'effect'
+import type { Path } from 'effect'
 
 import { DriverError } from './errors/driver-error.ts'
 import { DriverInstallationError } from './errors/driver-installation-error.ts'
@@ -7,7 +8,7 @@ import { DriverProtocolError } from './errors/driver-protocol-error.ts'
 import type { ExecutionError } from './errors/execution-error.ts'
 import type { UnkernelError } from './errors/unkernel-error.ts'
 import type { ValidationError } from './errors/validation-error.ts'
-import { StagingDirectorySchema, decodeJsonUnknown, isByteArray, validateNonEmptyUint8Array } from './schema.ts'
+import { StagingDirectorySchema, decodeJsonUnknown, validateNonEmptyUint8Array } from './schema.ts'
 
 export interface DriverCommand {
   args: string[]
@@ -27,6 +28,7 @@ export interface DriverState {
 }
 
 export interface DriverHost {
+  path: Path.Path
   state: Ref.Ref<DriverState>
   run: (command: DriverCommand) => Effect.Effect<DriverExecResult, ExecutionError | ValidationError>
   runCleanup: (command: DriverCommand) => Effect.Effect<DriverExecResult, ExecutionError | ValidationError>
@@ -40,6 +42,19 @@ export interface DriverInvocation {
 }
 
 const isStagingDirectory = Schema.is(StagingDirectorySchema)
+const isDriverSuccessEnvelope = Schema.is(
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    value: Schema.Unknown,
+  }),
+)
+const isDriverFailureEnvelope = Schema.is(
+  Schema.Struct({
+    error: Schema.String,
+    observation: Schema.optionalKey(Schema.Unknown),
+    ok: Schema.Literal(false),
+  }),
+)
 
 export const makeDriverState = (): Effect.Effect<Ref.Ref<DriverState>> =>
   Ref.make<DriverState>({ executablePath: Option.none(), phase: 'idle' })
@@ -68,7 +83,7 @@ export const stageAndInstallDriver = (
       if (directory.exitCode !== 0 || !isStagingDirectory(path)) {
         return yield* new DriverInstallationError({ message: `Driver staging failed: ${directory.stderr}` })
       }
-      const executablePath = `${path}/driver`
+      const executablePath = host.path.join(path, 'driver')
       yield* host.writeExecutable(executablePath, bytes)
       return executablePath
     }).pipe(
@@ -78,16 +93,6 @@ export const stageAndInstallDriver = (
     const installedState: DriverState = { executablePath: Option.some(installedPath), phase: 'installed' }
     yield* Ref.set(host.state, installedState)
   })
-
-export const decodeDriverRecord = (value: unknown): Effect.Effect<Record<string, unknown>, DriverProtocolError> =>
-  Predicate.isObject(value)
-    ? Effect.succeed(value)
-    : Effect.fail(new DriverProtocolError({ message: 'Invalid driver response' }))
-
-export const decodeDriverBytes = (value: unknown): Effect.Effect<Uint8Array, DriverProtocolError> =>
-  isByteArray(value)
-    ? Effect.succeed(Uint8Array.from(value))
-    : Effect.fail(new DriverProtocolError({ message: 'Invalid driver byte array' }))
 
 const decodeJson = (result: DriverExecResult): Effect.Effect<unknown, DriverJsonError> =>
   decodeJsonUnknown(result.stdout).pipe(
@@ -99,17 +104,13 @@ const decodeDriverEnvelope = (
 ): Effect.Effect<unknown, DriverError | DriverJsonError | DriverProtocolError> =>
   Effect.gen(function* () {
     const raw = yield* decodeJson(result)
-    const response = yield* decodeDriverRecord(raw)
-    if (response['ok'] === false) {
-      if (!Predicate.isString(response['error'])) {
-        return yield* new DriverProtocolError({ message: 'Invalid driver error' })
-      }
-      return yield* new DriverError({ message: response['error'], observation: response['observation'] })
+    if (isDriverFailureEnvelope(raw)) {
+      return yield* new DriverError({ message: raw.error, observation: raw.observation })
     }
-    if (result.exitCode !== 0 || response['ok'] !== true || !('value' in response)) {
+    if (result.exitCode !== 0 || !isDriverSuccessEnvelope(raw)) {
       return yield* new DriverProtocolError({ message: `Driver failed: ${result.stderr}` })
     }
-    return response['value']
+    return raw.value
   })
 
 export const invokeDriver = (

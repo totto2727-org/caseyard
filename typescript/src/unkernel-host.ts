@@ -13,6 +13,7 @@ import {
   Queue,
   Ref,
   Result,
+  Schema,
   Scope,
   Stream,
 } from 'effect'
@@ -100,16 +101,32 @@ interface DaemonRuntime {
   stdinQueue: Queue.Queue<Uint8Array, Cause.Done>
 }
 
+const isReadyPayload = Schema.is(Schema.Struct({ ready: Schema.Literal(true) }))
+const isIdPayload = Schema.is(Schema.Struct({ id: Schema.Number }))
+const isDaemonOkPayload = Schema.is(Schema.Struct({ ok: Schema.Literal(true) }))
+const isDaemonErrorPayload = Schema.is(Schema.Struct({ error: Schema.String }))
+const isOpenVmResponse = Schema.is(Schema.Struct({ restoreMs: Schema.Number, vmId: Schema.String }))
+const isExecResponse = Schema.is(
+  Schema.Struct({
+    exitCode: Schema.optionalKey(Schema.Number),
+    signal: Schema.optionalKey(Schema.Number),
+    stderrBase64: Schema.String,
+    stdoutBase64: Schema.String,
+  }),
+)
+
 const decodeExecResponse = (response: Record<string, unknown>): Effect.Effect<HostExecResult, UnkernelError> =>
   Effect.gen(function* () {
-    const { stderrBase64, stdoutBase64 } = response
-    if (!Predicate.isString(stdoutBase64) || !Predicate.isString(stderrBase64)) {
+    if (!isExecResponse(response)) {
       return yield* new UnkernelError({ message: 'Invalid exec response from caseyard-host-driver-unkernel' })
     }
-    const [stdout, stderr] = yield* Effect.all([decodeBase64Bytes(stdoutBase64), decodeBase64Bytes(stderrBase64)])
+    const [stdout, stderr] = yield* Effect.all([
+      decodeBase64Bytes(response.stdoutBase64),
+      decodeBase64Bytes(response.stderrBase64),
+    ])
     return {
-      exitCode: Predicate.isNumber(response['exitCode']) ? response['exitCode'] : undefined,
-      signal: Predicate.isNumber(response['signal']) ? response['signal'] : undefined,
+      exitCode: response.exitCode,
+      signal: response.signal,
       stderr,
       stdout,
     }
@@ -117,21 +134,20 @@ const decodeExecResponse = (response: Record<string, unknown>): Effect.Effect<Ho
 
 const dispatchDaemonPayload = (runtime: DaemonRuntime, payload: Record<string, unknown>): Effect.Effect<void> =>
   Effect.gen(function* () {
-    if (!(yield* Deferred.isDone(runtime.ready)) && payload['ready'] === true) {
+    if (!(yield* Deferred.isDone(runtime.ready)) && isReadyPayload(payload)) {
       yield* Deferred.succeed(runtime.ready, undefined).pipe(Effect.ignore)
       return
     }
-    const { id } = payload
-    if (!Predicate.isNumber(id)) {
+    if (!isIdPayload(payload)) {
       return
     }
     const entry = yield* Ref.modify(runtime.pendingRef, (current) => {
-      const found = current.get(id)
+      const found = current.get(payload.id)
       if (Predicate.isNullish(found)) {
         return [undefined, current] as const
       }
       const next = new Map(current)
-      next.delete(id)
+      next.delete(payload.id)
       return [found, next] as const
     })
     if (Predicate.isNotNullish(entry)) {
@@ -187,8 +203,8 @@ const sendDaemonRequest = (
       return yield* new UnkernelError({ message: 'caseyard-host-driver-unkernel host is not running' })
     }
     const response = yield* Deferred.await(entry).pipe(Effect.onInterrupt(() => removePending))
-    if (response['ok'] !== true) {
-      const message = Predicate.isString(response['error']) ? response['error'] : 'Host request failed'
+    if (!isDaemonOkPayload(response)) {
+      const message = isDaemonErrorPayload(response) ? response.error : 'Host request failed'
       return yield* new UnkernelError({ message })
     }
     return response
@@ -216,11 +232,10 @@ const makeDaemonHandle = (runtime: DaemonRuntime): DaemonHandle => ({
   openVm: () =>
     Effect.gen(function* () {
       const response = yield* sendDaemonRequest(runtime, { op: 'open' })
-      const { restoreMs, vmId } = response
-      if (!Predicate.isString(vmId) || !Predicate.isNumber(restoreMs)) {
+      if (!isOpenVmResponse(response)) {
         return yield* new UnkernelError({ message: 'Invalid open response from caseyard-host-driver-unkernel' })
       }
-      return { restoreMs, vmId }
+      return { restoreMs: response.restoreMs, vmId: response.vmId }
     }),
   shutdown: () =>
     Effect.gen(function* () {
